@@ -1,0 +1,158 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <meta name="theme-color" content="#f4f2ea" />
+  <title>萬隆會所電器室整理</title>
+  <link rel="manifest" href="manifest.webmanifest" />
+  <link rel="icon" href="icons/icon-192.png" type="image/png" />
+  <link rel="apple-touch-icon" href="icons/apple-touch-icon.png" />
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <button type="button" id="updateBar" class="update-bar" hidden>有新版本，點此更新</button>
+
+  <header class="top">
+    <h1><small>萬隆會所</small>電器室整理</h1>
+  </header>
+
+  <main id="form">
+    <section class="card">
+      <h2>基本資料</h2>
+
+      <div class="field" id="dateField">
+        <label class="label" for="date">日期</label>
+        <input type="date" id="date" />
+        <small class="date-label" id="dateLabel"></small>
+      </div>
+
+      <div class="field" id="purposeField">
+        <span class="label">事由</span>
+        <div class="seg col1" role="radiogroup">
+          <label><input type="radio" name="purpose" value="service" /><span>文山二、三大區事奉成全聚會</span></label>
+          <label><input type="radio" name="purpose" value="work" /><span>文山二、三大區在職成全訓練</span></label>
+          <label><input type="radio" name="purpose" value="week" /><span>文山二、三大區週間成全</span></label>
+          <label><input type="radio" name="purpose" value="other" /><span>其他</span></label>
+        </div>
+        <input type="text" id="purposeOther" class="other-input" placeholder="請填寫事由，例：五個會所感恩聚會" maxlength="20" hidden />
+      </div>
+
+      <div class="field" id="nameField">
+        <label class="label" for="names">服事者姓名</label>
+        <input type="text" id="names" placeholder="請輸入姓名（手機會記住）" maxlength="40" autocomplete="off" />
+        <small class="eg">多人請用「、」分開</small>
+      </div>
+    </section>
+
+    <section class="card" id="micCard">
+      <h2>使用的麥克風（可複選）</h2>
+      <span class="mic-sub">鵝頸麥克風</span>
+      <div class="seg cols3">
+        <label><input type="checkbox" name="mic" value="P1" /><span>P1</span></label>
+        <label><input type="checkbox" name="mic" value="P2" /><span>P2</span></label>
+      </div>
+      <span class="mic-sub">手持無線麥克風</span>
+      <div class="seg cols3">
+        <label><input type="checkbox" name="mic" value="WL1" /><span>WL1</span></label>
+        <label><input type="checkbox" name="mic" value="WL2" /><span>WL2</span></label>
+        <label><input type="checkbox" name="mic" value="WL3" /><span>WL3</span></label>
+      </div>
+      <span class="mic-sub">領夾式無線麥克風</span>
+      <div class="seg cols3">
+        <label><input type="checkbox" name="mic" value="WL4" /><span>WL4</span></label>
+        <label><input type="checkbox" name="mic" value="WL5" /><span>WL5</span></label>
+        <label><input type="checkbox" name="mic" value="WL6" /><span>WL6</span></label>
+      </div>
+    </section>
+
+    <section class="card" id="checkCard">
+      <h2 class="section-title">確認項目<span class="count" id="checkCount"></span></h2>
+      <label class="check"><input type="checkbox" data-id="u1" /><span class="box"></span><span class="text">混音器</span><span class="state">已恢復 U1 模組</span></label>
+      <label class="check"><input type="checkbox" data-id="sound" /><span class="box"></span><span class="text">使用的麥克風</span><span class="state">都正常有聲音</span></label>
+      <label class="check"><input type="checkbox" data-id="lock" /><span class="box"></span><span class="text">防潮箱</span><span class="state">已上鎖</span></label>
+
+      <div class="field" id="projectorField">
+        <span class="label">主會場投影機</span>
+        <div class="seg" role="radiogroup">
+          <label><input type="radio" name="projector" value="unused" /><span>未使用</span></label>
+          <label><input type="radio" name="projector" value="used" /><span class="two"><i class="nw">有使用，</i><i class="nw">已關機</i></span></label>
+        </div>
+      </div>
+    </section>
+
+    <section class="card">
+      <h2>備註（選填）</h2>
+      <input type="text" id="note" placeholder="例：WL2 沒電" maxlength="60" autocomplete="off" />
+    </section>
+
+    <section class="card" id="photoCard">
+      <h2>照片</h2>
+      <span class="label">收好的麥克風（含鵝頸麥克風）</span>
+      <div class="seg">
+        <label class="pick"><input type="file" id="shoot" accept="image/*" capture="environment" /><span>拍照</span></label>
+        <label class="pick"><input type="file" id="pick" accept="image/*" /><span>選照片</span></label>
+      </div>
+
+      <div id="stampBlock" hidden>
+        <div class="stage" id="stage">
+          <canvas id="stageCanvas"></canvas>
+          <div class="handle" id="handle" aria-label="拖曳移動文字"></div>
+        </div>
+        <p class="note">按住照片上的字拖曳，可以移動位置。</p>
+
+        <div class="field">
+          <span class="label">字的大小</span>
+          <div class="seg cols3" role="radiogroup">
+            <label><input type="radio" name="stampSize" value="s" /><span>小</span></label>
+            <label><input type="radio" name="stampSize" value="m" /><span>中</span></label>
+            <label><input type="radio" name="stampSize" value="l" /><span>大</span></label>
+          </div>
+        </div>
+
+        <div class="field">
+          <span class="label">字的顏色</span>
+          <div class="seg cols4 colors" role="radiogroup">
+            <label><input type="radio" name="stampColor" value="white" /><span><i class="dot" style="background:#ffffff"></i>白</span></label>
+            <label><input type="radio" name="stampColor" value="red" /><span><i class="dot" style="background:#e02020"></i>紅</span></label>
+            <label><input type="radio" name="stampColor" value="yellow" /><span><i class="dot" style="background:#ffd91a"></i>黃</span></label>
+            <label><input type="radio" name="stampColor" value="black" /><span><i class="dot" style="background:#111111"></i>黑</span></label>
+          </div>
+        </div>
+
+        <button type="button" id="stampReset" class="ghost wide-btn">字放回上方置中</button>
+      </div>
+    </section>
+
+    <section class="card" id="previewCard" hidden>
+      <h2>傳送內容</h2>
+      <pre id="preview"></pre>
+    </section>
+  </main>
+
+  <div class="actionbar">
+    <div id="progress" class="progress"></div>
+    <div class="actions">
+      <button type="button" id="resetBtn" class="ghost">重新填寫</button>
+      <button type="button" id="copyBtn" class="ghost">複製文字</button>
+      <button type="button" id="lineBtn" class="primary">傳送到 LINE</button>
+    </div>
+  </div>
+
+  <div id="sheet" class="sheet" hidden>
+    <div class="sheet-backdrop" data-close></div>
+    <div class="sheet-panel" role="dialog" aria-label="傳送到 LINE">
+      <h3>傳送到 LINE 群組「萬隆會所電器室」</h3>
+      <button type="button" id="sendText" class="primary">傳送文字</button>
+      <button type="button" id="sendImage" class="ghost">傳送圖片</button>
+      <button type="button" class="cancel" data-close>關閉</button>
+    </div>
+  </div>
+
+  <div id="toast" class="toast" hidden></div>
+
+  <footer class="foot" title="點一下載入最新版">v1.0.0</footer>
+
+  <script src="app.js"></script>
+</body>
+</html>
