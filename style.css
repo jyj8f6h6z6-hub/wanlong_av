@@ -318,6 +318,54 @@ input:focus { outline: none; border-color: var(--green); }
 
 button.wide-btn { width: 100%; min-height: 46px; margin-top: 16px; font-size: 16px; }
 
+/* v1.1.0：多張照片的縮圖列、刪除單張 */
+.thumbs {
+  display: grid;
+  grid-template-columns: repeat(5, 1fr);
+  gap: 8px;
+  margin-top: 12px;
+  padding: 3px;
+}
+
+.thumb {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 1;
+  min-height: 0;
+  padding: 0;
+  border: 2px solid var(--line);
+  border-radius: 12px;
+  overflow: hidden;
+  background: #1f2622;
+}
+
+.thumb canvas { display: block; width: 100%; height: 100%; }
+
+.thumb.on { border-color: var(--gold); box-shadow: 0 0 0 2px var(--gold); }
+
+.thumb .num {
+  position: absolute;
+  left: 3px;
+  top: 3px;
+  min-width: 20px;
+  height: 20px;
+  padding: 0 5px;
+  border-radius: 10px;
+  background: rgba(36, 73, 61, 0.92);
+  color: #fff;
+  font-size: 13px;
+  font-weight: 700;
+  line-height: 20px;
+  text-align: center;
+}
+
+#photoPos:not(:empty) { font-weight: 700; color: var(--green); margin-right: 8px; }
+
+button.ghost.del-btn { margin-top: 10px; min-height: 42px; font-size: 15px; border-color: var(--line); color: var(--warn); }
+
+/* 傳送面板開著時，提示訊息改放在畫面上方，不要蓋住按鈕 */
+.sheet:not([hidden]) ~ .toast { top: calc(16px + env(safe-area-inset-top)); bottom: auto; }
+
 /* 傳送內容 */
 #preview {
   margin: 0;

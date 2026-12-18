@@ -1,5 +1,5 @@
 // 離線快取：收訊不好時也能開啟。改版時請更新 CACHE_VERSION。
-const CACHE_VERSION = 'v1.0.0';
+const CACHE_VERSION = 'v1.1.0';
 const CACHE = `wanlong-${CACHE_VERSION}`;
 const CORE = [
   './',

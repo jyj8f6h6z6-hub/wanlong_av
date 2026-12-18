@@ -33,6 +33,7 @@ const STAMP_KEY = 'wanlong-stamp';
 const STATE_MAX_AGE = 2 * 60 * 60 * 1000; // 填到一半切到 LINE 再回來會保留；超過 2 小時就當作新的一次
 const PHOTO_MAX = 2048; // 送出的照片長邊上限
 const VIEW_MAX = 1080; // 畫面上預覽用
+const PHOTO_LIMIT = 5; // 最多幾張照片
 const FONT = '"PingFang TC", "Noto Sans TC", "Noto Sans CJK TC", "Microsoft JhengHei", sans-serif';
 const WEEKDAYS = ['日', '一', '二', '三', '四', '五', '六'];
 
@@ -45,8 +46,13 @@ const pad2 = (n) => String(n).padStart(2, '0');
 const clamp = (v, lo, hi) => Math.min(Math.max(v, lo), Math.max(lo, hi));
 
 let showErrors = false; // 第一次按「複製文字」或「傳送到 LINE」後才顯示紅字
-let photo = null; // { full, view }：送出用與預覽用的畫布（都還沒加字）
-let stamp = loadStamp();
+// 照片：每張 { full, view, blob, x, y }。full＝送出用、view＝預覽用的畫布（都還沒加字）；blob＝存在手機裡的檔案；x、y＝這張的字的位置
+let photos = [];
+let cur = 0; // 目前在調整的那一張
+const curPhoto = () => photos[cur] || null;
+let savedPos = []; // 重新整理前每張的字的位置
+let savedCur = 0;
+let stamp = loadStamp(); // 字的大小、顏色（全部照片共用）；x、y＝新照片預設的位置
 let lastLayout = null; // 最近一次畫字的位置（預覽畫布座標）
 let imagePromise = null;
 
@@ -165,9 +171,9 @@ function update() {
   count.classList.toggle('bad', showErrors && done < CHECKS.length + 1);
 
   const prog = $('progress');
-  if (ready) prog.textContent = photo ? '全部完成，可以傳送' : '文字已完成，還沒有照片';
+  if (ready) prog.textContent = photos.length ? `全部完成，可以傳送（照片 ${photos.length} 張）` : '文字已完成，還沒有照片';
   else prog.textContent = `已完成 ${Math.max(0, TOTAL_ITEMS - missing.length)}/${TOTAL_ITEMS} 項`;
-  prog.classList.toggle('ready', ready && !!photo);
+  prog.classList.toggle('ready', ready && photos.length > 0);
 
   $('previewCard').hidden = !ready;
   if (ready) $('preview').textContent = buildText();
@@ -200,6 +206,8 @@ function saveState() {
       checks: CHECKS.filter((id) => checkEl(id).checked),
       projector: radio('projector'),
       note: $('note').value,
+      pos: photos.map((p) => [p.x, p.y]),
+      cur,
     }));
   } catch (e) { /* 無痕模式等情況不能存，照常使用 */ }
 }
@@ -219,6 +227,8 @@ function loadState() {
   CHECKS.forEach((id) => { checkEl(id).checked = checks.has(id); });
   setRadio('projector', s.projector || '');
   $('note').value = s.note || '';
+  savedPos = Array.isArray(s.pos) ? s.pos : [];
+  savedCur = Number.isInteger(s.cur) ? s.cur : 0;
   return true;
 }
 
@@ -239,7 +249,7 @@ function saveStamp() {
   try { localStorage.setItem(STAMP_KEY, JSON.stringify(stamp)); } catch (e) { /* ignore */ }
 }
 
-/* 照片存在手機的資料庫裡（只留最近一張，和勾選內容一樣保留 2 小時） */
+/* 照片存在手機的資料庫裡（和勾選內容一樣保留 2 小時） */
 function idbOpen() {
   return new Promise((resolve, reject) => {
     const req = indexedDB.open('wanlong_av', 1);
@@ -298,31 +308,92 @@ function fitCanvas(src, max) {
   return c;
 }
 
-async function setPhoto(blob, keep) {
+// 加一張照片。pos＝[x, y] 指定字的位置（重新整理後放回原位用）；reuse＝blob 已經是縮好的檔案，不用再壓一次
+async function addPhoto(blob, pos, reuse) {
   const img = await decodeImage(blob);
   if (!(img.naturalWidth > 0 && img.naturalHeight > 0)) throw new Error('empty');
   const full = fitCanvas(img, PHOTO_MAX);
-  photo = { full, view: fitCanvas(full, VIEW_MAX) };
-  imagePromise = null;
-  const canvas = $('stageCanvas');
-  canvas.width = photo.view.width;
-  canvas.height = photo.view.height;
-  $('stampBlock').hidden = false;
-  $('photoCard').classList.remove('missing');
-  drawStage();
-  update();
-  if (keep) {
-    const saved = await toBlob(full, 'image/jpeg', 0.92);
-    if (saved) idbSet('photo', { blob: saved, ts: Date.now() });
-  }
+  const saved = reuse ? blob : (await toBlob(full, 'image/jpeg', 0.92)) || blob;
+  const ok = Array.isArray(pos) && Number.isFinite(pos[0]) && Number.isFinite(pos[1]);
+  photos.push({
+    full,
+    view: fitCanvas(full, VIEW_MAX),
+    blob: saved,
+    x: ok ? clamp(pos[0], 0, 1) : stamp.x,
+    y: ok ? clamp(pos[1], 0, 1) : stamp.y,
+  });
 }
 
-function clearPhoto() {
-  photo = null;
+function persistPhotos() {
+  if (photos.length) idbSet('photos', { ts: Date.now(), blobs: photos.map((p) => p.blob) });
+  else idbDel('photos');
+}
+
+// 縮圖列：點一下切換要調整的那一張
+function renderThumbs() {
+  const box = $('thumbs');
+  box.textContent = '';
+  box.hidden = photos.length < 2;
+  $('photoCount').textContent = photos.length ? `已加入 ${photos.length} 張（最多 ${PHOTO_LIMIT} 張）` : `最多 ${PHOTO_LIMIT} 張`;
+  $('photoPos').textContent = photos.length > 1 ? `第 ${cur + 1} 張／共 ${photos.length} 張` : '';
+  $('photoDelete').textContent = photos.length > 1 ? `刪除第 ${cur + 1} 張照片` : '刪除這張照片';
+  if (photos.length < 2) return;
+  photos.forEach((p, i) => {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = i === cur ? 'thumb on' : 'thumb';
+    btn.dataset.thumb = String(i);
+    btn.setAttribute('aria-label', `第 ${i + 1} 張照片`);
+    btn.setAttribute('aria-pressed', i === cur ? 'true' : 'false');
+    const c = document.createElement('canvas');
+    c.width = 128;
+    c.height = 128;
+    const side = Math.min(p.view.width, p.view.height); // 取中間的正方形
+    c.getContext('2d').drawImage(p.view, (p.view.width - side) / 2, (p.view.height - side) / 2, side, side, 0, 0, 128, 128);
+    const num = document.createElement('span');
+    num.className = 'num';
+    num.textContent = String(i + 1);
+    btn.append(c, num);
+    box.appendChild(btn);
+  });
+}
+
+// 顯示第 i 張（沒有照片時收起預覽）
+function showPhoto(i) {
+  cur = clamp(i, 0, photos.length - 1);
+  const p = curPhoto();
+  $('stampBlock').hidden = !p;
+  renderThumbs();
+  if (!p) { lastLayout = null; return; }
+  const canvas = $('stageCanvas');
+  canvas.width = p.view.width;
+  canvas.height = p.view.height;
+  drawStage();
+}
+
+// 照片有增減：重畫、存起來，之前先畫好的送出圖片作廢
+function photosChanged() {
   imagePromise = null;
-  lastLayout = null;
-  $('stampBlock').hidden = true;
-  idbDel('photo');
+  $('photoCard').classList.remove('missing');
+  showPhoto(cur);
+  update();
+  persistPhotos();
+}
+
+function removePhoto(i) {
+  const [gone] = photos.splice(i, 1);
+  if (gone) { gone.full.width = 0; gone.view.width = 0; } // 釋放記憶體
+  if (cur > i || cur >= photos.length) cur = Math.max(0, cur - 1);
+  photosChanged();
+}
+
+function clearPhotos() {
+  photos.forEach((p) => { p.full.width = 0; p.view.width = 0; });
+  photos = [];
+  cur = 0;
+  imagePromise = null;
+  showPhoto(0);
+  idbDel('photos');
 }
 
 // 照片上的兩行字：日期、事由簡稱（還沒選事由時只有日期）
@@ -337,8 +408,8 @@ function stampLines() {
 
 const fontOf = (size) => `700 ${size}px ${FONT}`;
 
-// 算出字的大小與位置；字太長時自動縮小到不超出照片，位置超出邊界時拉回照片內
-function stampLayout(ctx, W, H) {
+// 算出字的大小與位置（pos＝這張照片的 x、y）；字太長時自動縮小到不超出照片，位置超出邊界時拉回照片內
+function stampLayout(ctx, W, H, pos) {
   const lines = stampLines();
   if (!lines.length) return null;
   let fs = W * STAMP_SIZES[stamp.size];
@@ -361,13 +432,13 @@ function stampLayout(ctx, W, H) {
   }
   const bh = lh * lines.length;
   const pad = fs * 0.22;
-  const cx = clamp(stamp.x * W, bw / 2 + pad, W - bw / 2 - pad);
-  const top = clamp(stamp.y * H, pad, H - bh - pad);
+  const cx = clamp(pos.x * W, bw / 2 + pad, W - bw / 2 - pad);
+  const top = clamp(pos.y * H, pad, H - bh - pad);
   return { lines, fs, lh, bw, bh, pad, cx, top, W, H };
 }
 
-function drawStamp(ctx, W, H) {
-  const L = stampLayout(ctx, W, H);
+function drawStamp(ctx, W, H, pos) {
+  const L = stampLayout(ctx, W, H, pos);
   if (!L) return null;
   const [fill, stroke] = STAMP_COLORS[stamp.color];
   ctx.save();
@@ -390,11 +461,12 @@ function drawStamp(ctx, W, H) {
 
 // 重畫預覽，並把拖曳框對到字的位置
 function drawStage() {
-  if (!photo) return;
+  const p = curPhoto();
+  if (!p) return;
   const canvas = $('stageCanvas');
   const ctx = canvas.getContext('2d');
-  ctx.drawImage(photo.view, 0, 0);
-  const L = drawStamp(ctx, canvas.width, canvas.height);
+  ctx.drawImage(p.view, 0, 0);
+  const L = drawStamp(ctx, canvas.width, canvas.height, p);
   lastLayout = L;
   const h = $('handle');
   h.hidden = !L;
@@ -411,13 +483,17 @@ function stampChanged() {
   drawStage();
 }
 
-// 把實際畫出來的位置記下來（被拉回邊界內的位置）
+// 把實際畫出來的位置記下來（被拉回邊界內的位置）；之後新加的照片也先放在這個位置
 function settleStamp() {
-  if (lastLayout) {
-    stamp.x = lastLayout.cx / lastLayout.W;
-    stamp.y = lastLayout.top / lastLayout.H;
+  const p = curPhoto();
+  if (p && lastLayout) {
+    p.x = lastLayout.cx / lastLayout.W;
+    p.y = lastLayout.top / lastLayout.H;
+    stamp.x = p.x;
+    stamp.y = p.y;
   }
   saveStamp();
+  saveState();
 }
 
 /* 拖曳照片上的字 */
@@ -441,9 +517,10 @@ $('handle').addEventListener('pointerdown', (e) => {
 });
 
 $('handle').addEventListener('pointermove', (e) => {
-  if (!drag || e.pointerId !== drag.id) return;
-  stamp.x = clamp(drag.x + (e.clientX - drag.px) / drag.w, 0, 1);
-  stamp.y = clamp(drag.y + (e.clientY - drag.py) / drag.h, 0, 1);
+  const p = curPhoto();
+  if (!drag || e.pointerId !== drag.id || !p) return;
+  p.x = clamp(drag.x + (e.clientX - drag.px) / drag.w, 0, 1);
+  p.y = clamp(drag.y + (e.clientY - drag.py) / drag.h, 0, 1);
   stampChanged();
 });
 
@@ -460,48 +537,94 @@ $('handle').addEventListener('pointercancel', endDrag);
 $('handle').tabIndex = 0;
 $('handle').addEventListener('keydown', (e) => {
   const step = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[e.key];
-  if (!step || !lastLayout) return;
+  const p = curPhoto();
+  if (!step || !lastLayout || !p) return;
   e.preventDefault();
-  stamp.x = clamp(lastLayout.cx / lastLayout.W + step[0] * 0.02, 0, 1);
-  stamp.y = clamp(lastLayout.top / lastLayout.H + step[1] * 0.02, 0, 1);
+  p.x = clamp(lastLayout.cx / lastLayout.W + step[0] * 0.02, 0, 1);
+  p.y = clamp(lastLayout.top / lastLayout.H + step[1] * 0.02, 0, 1);
   stampChanged();
   settleStamp();
 });
 
 $('stampReset').addEventListener('click', () => {
-  stamp.x = STAMP_DEFAULT.x;
-  stamp.y = STAMP_DEFAULT.y;
+  const p = curPhoto();
+  if (!p) return;
+  p.x = STAMP_DEFAULT.x;
+  p.y = STAMP_DEFAULT.y;
   stampChanged();
-  saveStamp();
+  settleStamp();
 });
 
+/* 加照片：拍照一次一張；選照片可以一次多選 */
 async function onPickPhoto(e) {
-  const file = e.target.files && e.target.files[0];
+  const files = [...(e.target.files || [])];
   e.target.value = ''; // 同一張照片可以再選一次
-  if (!file) return;
-  try {
-    await setPhoto(file, true);
-  } catch (err) {
-    toast('無法讀取這張照片，請改選另一張');
+  if (!files.length) return;
+  const room = PHOTO_LIMIT - photos.length;
+  if (room <= 0) {
+    toast(`最多 ${PHOTO_LIMIT} 張，請先刪除不要的照片`);
+    return;
   }
+  const first = photos.length;
+  let failed = 0;
+  for (const file of files.slice(0, room)) {
+    try { await addPhoto(file); } catch (err) { failed += 1; }
+  }
+  if (photos.length > first) {
+    cur = first; // 跳到新加的第一張，方便調整字的位置
+    photosChanged();
+  }
+  if (failed) toast(failed === files.length ? '無法讀取照片，請改選另一張' : `有 ${failed} 張照片無法讀取`);
+  else if (files.length > room) toast(`最多 ${PHOTO_LIMIT} 張，只加入前 ${room} 張`, 3200);
 }
-$('shoot').addEventListener('change', onPickPhoto);
-$('pick').addEventListener('change', onPickPhoto);
 
-/* 產生加好字的照片檔；失敗回傳 null */
-async function makeImageFile() {
-  if (!photo) return null;
+['shoot', 'pick'].forEach((id) => {
+  $(id).addEventListener('change', onPickPhoto);
+  // 已經滿了就不開相機、相簿
+  $(id).addEventListener('click', (e) => {
+    if (photos.length < PHOTO_LIMIT) return;
+    e.preventDefault();
+    toast(`最多 ${PHOTO_LIMIT} 張，請先刪除不要的照片`);
+  });
+});
+
+$('thumbs').addEventListener('click', (e) => {
+  const btn = e.target.closest('[data-thumb]');
+  if (!btn) return;
+  showPhoto(Number(btn.dataset.thumb));
+  saveState();
+});
+
+$('photoDelete').addEventListener('click', () => {
+  if (!curPhoto()) return;
+  const n = cur + 1;
+  const many = photos.length > 1;
+  removePhoto(cur);
+  toast(many ? `已刪除第 ${n} 張照片` : '已刪除照片');
+});
+
+/* 產生加好字的照片檔（每張照片一個檔案）；失敗回傳 null */
+async function makeImageFiles() {
+  if (!photos.length) return null;
   try {
+    const d = dateParts();
+    const base = `wanlong-${d ? d.y + d.m + d.d : 'photo'}`;
+    const list = photos.slice();
     const c = document.createElement('canvas');
-    c.width = photo.full.width;
-    c.height = photo.full.height;
-    const ctx = c.getContext('2d');
-    ctx.drawImage(photo.full, 0, 0);
-    drawStamp(ctx, c.width, c.height);
-    const blob = await toBlob(c, 'image/jpeg', 0.9);
-    if (!blob) return null;
-    const p = dateParts();
-    return new File([blob], `wanlong-${p ? p.y + p.m + p.d : 'photo'}.jpg`, { type: 'image/jpeg' });
+    const files = [];
+    for (let i = 0; i < list.length; i += 1) {
+      const p = list[i];
+      c.width = p.full.width;
+      c.height = p.full.height;
+      const ctx = c.getContext('2d');
+      ctx.drawImage(p.full, 0, 0);
+      drawStamp(ctx, c.width, c.height, p);
+      const blob = await toBlob(c, 'image/jpeg', 0.9);
+      if (!blob) return null;
+      files.push(new File([blob], list.length > 1 ? `${base}-${i + 1}.jpg` : `${base}.jpg`, { type: 'image/jpeg' }));
+    }
+    c.width = 0;
+    return files;
   } catch (e) {
     return null;
   }
@@ -572,11 +695,11 @@ document.addEventListener('input', (e) => {
   update();
 });
 
-/* ---------- 傳送到 LINE：文字、圖片 ---------- */
+/* ---------- 傳送到 LINE：文字與圖片、只傳文字、只傳圖片 ---------- */
 
 function openSheet() {
   $('sheet').hidden = false;
-  if (photo && !imagePromise) imagePromise = makeImageFile(); // 先畫好，按「傳送圖片」時可以馬上分享
+  if (photos.length && !imagePromise) imagePromise = makeImageFiles(); // 先畫好，按傳送時可以馬上分享
 }
 
 function closeSheet() {
@@ -595,40 +718,64 @@ $('sendText').addEventListener('click', () => {
   else window.location.href = url;
 });
 
-function downloadFile(file) {
-  const url = URL.createObjectURL(file);
-  const a = document.createElement('a');
-  a.href = url;
-  a.download = file.name;
-  document.body.appendChild(a);
-  a.click();
-  a.remove();
-  setTimeout(() => URL.revokeObjectURL(url), 10000);
-  toast(IS_DESKTOP ? `已下載 ${file.name}，請從「下載」資料夾拖進 LINE` : '已下載圖片，請從相簿傳到 LINE', 3200);
+function downloadFiles(files) {
+  files.forEach((file, i) => setTimeout(() => {
+    const url = URL.createObjectURL(file);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = file.name;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 10000);
+  }, i * 400));
+  const n = files.length > 1 ? ` ${files.length} 張` : '';
+  toast(IS_DESKTOP ? `已下載${n}圖片，請從「下載」資料夾拖進 LINE` : `已下載${n}圖片，請從相簿傳到 LINE`, 3200);
 }
 
-$('sendImage').addEventListener('click', async () => {
-  if (!photo) {
-    closeSheet();
-    toast('請先拍照或選一張照片');
-    $('photoCard').classList.add('missing');
-    $('photoCard').scrollIntoView({ behavior: 'smooth', block: 'center' });
-    return;
-  }
-  const file = await (imagePromise || makeImageFile());
-  if (!file) {
+// 要傳圖片但還沒有照片：提示並捲到照片區
+function needPhoto() {
+  if (photos.length) return false;
+  closeSheet();
+  toast('請先拍照或選照片');
+  $('photoCard').classList.add('missing');
+  $('photoCard').scrollIntoView({ behavior: 'smooth', block: 'center' });
+  return true;
+}
+
+// 一次把全部照片交給 LINE；text 有值時連文字一起交（LINE 會不會帶入文字由 LINE 決定）
+async function shareImages(text) {
+  const files = await (imagePromise || (imagePromise = makeImageFiles()));
+  if (!files) {
+    imagePromise = null;
     toast('無法產生圖片，請直接從相簿傳照片');
     return;
   }
-  if (!IS_DESKTOP && navigator.canShare && navigator.canShare({ files: [file] })) {
-    try {
-      await navigator.share({ files: [file] });
-    } catch (e) {
-      if (e && e.name !== 'AbortError') downloadFile(file);
-    }
+  const canShare = !IS_DESKTOP && navigator.share && navigator.canShare && navigator.canShare({ files });
+  if (!canShare) {
+    downloadFiles(files);
     return;
   }
-  downloadFile(file);
+  const data = { files };
+  if (text && navigator.canShare({ files, text })) data.text = text;
+  try {
+    await navigator.share(data);
+    if (text) toast('文字已複製。LINE 如果沒有帶入文字，請在聊天室長按貼上', 6000);
+  } catch (e) {
+    if (e && e.name !== 'AbortError') downloadFiles(files);
+  }
+}
+
+$('sendBoth').addEventListener('click', () => {
+  if (needPhoto()) return;
+  const text = buildText();
+  copyText(text); // 先複製好：LINE 只收到照片時，可以直接貼上文字
+  shareImages(text);
+});
+
+$('sendImage').addEventListener('click', () => {
+  if (needPhoto()) return;
+  shareImages('');
 });
 
 document.querySelectorAll('#sheet [data-close]').forEach((el) => el.addEventListener('click', closeSheet));
@@ -652,7 +799,7 @@ function resetForm() {
   CHECKS.forEach((id) => { checkEl(id).checked = false; });
   setRadio('projector', '');
   $('note').value = '';
-  clearPhoto();
+  clearPhotos();
   syncOtherInput();
   showDateLabel();
   update();
@@ -674,27 +821,46 @@ $('resetBtn').addEventListener('click', () => {
 
 /* ---------- 啟動 ---------- */
 
-if (IS_DESKTOP) $('sendImage').textContent = '下載圖片';
+// 電腦版沒有手機的分享：只留「傳送文字」「下載圖片」
+if (IS_DESKTOP) {
+  $('sendBoth').hidden = true;
+  $('sendText').textContent = '傳送文字';
+  $('sendText').className = 'primary';
+  $('sendImage').textContent = '下載圖片';
+}
 
 const restored = loadState();
 setRadio('stampSize', stamp.size);
 setRadio('stampColor', stamp.color);
 syncOtherInput();
 showDateLabel();
+showPhoto(0);
 update();
 
-// 2 小時內回來：把剛才的照片也放回來；否則清掉舊照片
+// 2 小時內回來：把剛才的照片也放回來（字的位置照舊）；否則清掉舊照片
 (async () => {
-  const saved = await idbGet('photo');
+  idbDel('photo'); // v1.0.0 留下的單張照片，不再使用
+  const saved = await idbGet('photos');
   if (!saved) return;
-  if (restored && saved.blob && Date.now() - saved.ts <= STATE_MAX_AGE) {
-    try { if (!photo) await setPhoto(saved.blob, false); } catch (e) { idbDel('photo'); }
-  } else {
-    idbDel('photo');
+  if (!restored || !Array.isArray(saved.blobs)) {
+    idbDel('photos');
+    return;
   }
+  if (photos.length) return; // 等待時使用者已經加了新照片，就不放回舊的
+  const pos = savedPos;
+  for (let i = 0; i < saved.blobs.length && photos.length < PHOTO_LIMIT; i += 1) {
+    try { await addPhoto(saved.blobs[i], pos[i], true); } catch (e) { /* 這張讀不回來就略過 */ }
+  }
+  if (!photos.length) {
+    idbDel('photos');
+    return;
+  }
+  imagePromise = null;
+  showPhoto(savedCur);
+  update();
 })();
 
-window.addEventListener('resize', () => { if (photo) drawStage(); });
+window.addEventListener('resize', () => { if (curPhoto()) drawStage(); });
 
 /* ---------- 有新版本時提示更新 ---------- */
 

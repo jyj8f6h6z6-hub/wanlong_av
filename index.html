@@ -91,15 +91,19 @@
       <span class="label">收好的麥克風（含鵝頸麥克風）</span>
       <div class="seg">
         <label class="pick"><input type="file" id="shoot" accept="image/*" capture="environment" /><span>拍照</span></label>
-        <label class="pick"><input type="file" id="pick" accept="image/*" /><span>選照片</span></label>
+        <label class="pick"><input type="file" id="pick" accept="image/*" multiple /><span>選照片</span></label>
       </div>
+      <small class="eg" id="photoCount"></small>
+
+      <div class="thumbs" id="thumbs" hidden></div>
 
       <div id="stampBlock" hidden>
         <div class="stage" id="stage">
           <canvas id="stageCanvas"></canvas>
           <div class="handle" id="handle" aria-label="拖曳移動文字"></div>
         </div>
-        <p class="note">按住照片上的字拖曳，可以移動位置。</p>
+        <p class="note"><span id="photoPos"></span>按住照片上的字拖曳，可以移動位置。</p>
+        <button type="button" id="photoDelete" class="ghost wide-btn del-btn">刪除這張照片</button>
 
         <div class="field">
           <span class="label">字的大小</span>
@@ -143,15 +147,16 @@
     <div class="sheet-backdrop" data-close></div>
     <div class="sheet-panel" role="dialog" aria-label="傳送到 LINE">
       <h3>傳送到 LINE 群組「萬隆會所電器室」</h3>
-      <button type="button" id="sendText" class="primary">傳送文字</button>
-      <button type="button" id="sendImage" class="ghost">傳送圖片</button>
+      <button type="button" id="sendBoth" class="primary">傳送文字與圖片</button>
+      <button type="button" id="sendText" class="ghost">只傳文字</button>
+      <button type="button" id="sendImage" class="ghost">只傳圖片</button>
       <button type="button" class="cancel" data-close>關閉</button>
     </div>
   </div>
 
   <div id="toast" class="toast" hidden></div>
 
-  <footer class="foot" title="點一下載入最新版">v1.0.0</footer>
+  <footer class="foot" title="點一下載入最新版">v1.1.0</footer>
 
   <script src="app.js"></script>
 </body>
